@@ -1,0 +1,16 @@
+name: "mimalloc"
+description: "A compact general purpose allocator with excellent performance."
+third_party {
+  license_type: NOTICE
+  last_upgrade_date {
+    year: 2026
+    month: 11
+    day: 30
+  }
+  homepage: "https://github.com/microsoft/mimalloc"
+  identifier {
+    type: "Git"
+    value: "https://github.com/microsoft/mimalloc.git"
+    version: "v3.7.2"
+  }
+}

@@ -725,7 +725,7 @@ mi_decl_export void mi_free_small_local_nonnull(void* p) mi_attr_noexcept;
 // Implement the C++ std::allocator interface for use in STL containers.
 // (note: see `mimalloc-new-delete.h` for overriding the new/delete operators globally)
 // ---------------------------------------------------------------------------------------------
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(MI_NO_STL) && (!defined(__has_include) || __has_include(<cstddef>))
 
 #include <cstddef>     // std::size_t
 #include <cstdint>     // PTRDIFF_MAX

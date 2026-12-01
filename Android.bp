@@ -1,0 +1,282 @@
+//
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+package {
+    default_applicable_licenses: ["external_mimalloc_license"],
+}
+
+license {
+    name: "external_mimalloc_license",
+    visibility: [":__subpackages__"],
+    license_kinds: [
+        "SPDX-license-identifier-MIT",
+    ],
+    license_text: [
+        "LICENSE",
+    ],
+}
+
+cc_library_headers {
+    name: "mimalloc_headers",
+    host_supported: true,
+    ramdisk_available: true,
+    vendor_ramdisk_available: true,
+    recovery_available: true,
+    native_bridge_supported: true,
+
+    stl: "none",
+    system_shared_libs: [],
+
+    target: {
+        linux_bionic: {
+            enabled: true,
+        },
+    },
+
+    export_include_dirs: [
+        "include",
+    ],
+
+    apex_available: [
+        "com.android.runtime",
+        "//apex_available:platform",
+    ],
+
+    visibility: [
+        "//bionic:__subpackages__",
+        "//frameworks/libs/native_bridge_support:__subpackages__",
+        "//system/core/debuggerd:__subpackages__",
+    ],
+}
+
+cc_defaults {
+    name: "libmimalloc_defaults",
+    native_coverage: false,
+    host_supported: true,
+    ramdisk_available: true,
+    vendor_ramdisk_available: true,
+    recovery_available: true,
+    native_bridge_supported: true,
+
+    stl: "none",
+    c_std: "gnu11",
+    sanitize: {
+        never: true,
+    },
+    lto: {
+        never: true,
+    },
+
+    local_include_dirs: [
+        "include",
+        "src",
+    ],
+    export_include_dirs: [
+        "include",
+    ],
+
+    // Note: src/alloc/alloc.c includes alloc-override.c and free.c;
+    // src/prim/prim.c includes src/prim/unix/prim.c.
+    srcs: [
+        "src/alloc/alloc.c",
+        "src/alloc/alloc-aligned.c",
+        "src/alloc/alloc-generic.c",
+        "src/alloc/alloc-posix.c",
+        "src/alloc/page.c",
+        "src/alloc/page-queue.c",
+        "src/arena/arena.c",
+        "src/arena/arena-alloc.c",
+        "src/arena/arena-heap.c",
+        "src/arena/arena-page.c",
+        "src/arena/arena-page-alloc.c",
+        "src/arena/bitmap.c",
+        "src/arena/bitmap-chunk.c",
+        "src/heap/heap.c",
+        "src/heap/page-map.c",
+        "src/heap/process.c",
+        "src/heap/subproc.c",
+        "src/heap/theap.c",
+        "src/prim/os.c",
+        "src/prim/prim.c",
+        "src/prim/prim-tls.c",
+        "src/profile/pprof.c",
+        "src/profile/pprof-os.c",
+        "src/profile/pprof-write.c",
+        "src/profile/sample-guarded.c",
+        "src/profile/sample-profile.c",
+        "src/util/libc.c",
+        "src/util/memid.c",
+        "src/util/options.c",
+        "src/util/random.c",
+        "src/util/stats.c",
+        "src/util/threadlocal.c",
+        "src/bionic_support.c",
+    ],
+
+    cflags: [
+        "-O3",
+        "-fvisibility=hidden",
+        "-fno-builtin",
+        "-fno-emulated-tls",
+        "-ftls-model=initial-exec",
+        "-fno-stack-protector",
+        "-mno-outline",
+
+        "-Wall",
+        "-Werror",
+        "-Wno-undef",
+        "-Wno-unknown-pragmas",
+        "-Wno-unused-parameter",
+        "-Wno-unused-function",
+
+        "-DNDEBUG=1",
+        "-DMI_DEBUG=0",
+        "-DMI_STATS=1",
+        "-DMI_PROFILE=0",
+        "-DMI_GUARDED=0",
+        "-DMI_PADDING=0",
+
+        // MI_SECURE=2 provides 64 KiB arena alignment (preserving full ASLR
+        // entropy for CtsAslrMallocTestCases), metadata guard pages, keyed
+        // 128-bit MAC freelist encoding, shuffled freelists, and checked free.
+        "-DMI_SECURE=2",
+        "-DMI_SECURE_ENV=1",
+        "-DMI_NO_ALIGNED_HINT=1",
+        "-DMI_NO_ALIGN_FALLBACK_WARNING=1",
+        "-DMI_HAS_UNISTDH=1",
+        "-DMI_SKIP_COLLECT_ON_EXIT=1",
+    ],
+
+    arch: {
+        arm64: {
+            cflags: [
+                "-DMI_MTE=1",
+                "-DMI_PAC=0",
+                "-DMI_OS_PROBABLE_PAGE_SIZE=16384",
+            ],
+        },
+        x86_64: {
+            cflags: [
+                "-DMI_OS_PROBABLE_PAGE_SIZE=16384",
+            ],
+        },
+        riscv64: {
+            cflags: [
+                "-DMI_OS_PROBABLE_PAGE_SIZE=16384",
+                "-DMI_HAS_ASM_HWPROBEH=1",
+            ],
+        },
+        arm: {
+            cflags: [
+                "-DMI_DEFAULT_ARENA_RESERVE=32768",
+            ],
+        },
+        x86: {
+            cflags: [
+                "-DMI_DEFAULT_ARENA_RESERVE=32768",
+            ],
+        },
+    },
+
+    product_variables: {
+        malloc_low_memory: {
+            cflags: [
+                "-UMI_DEFAULT_ARENA_RESERVE",
+                "-DMI_DEFAULT_ARENA_RESERVE=16384",
+                "-DMI_DEFAULT_PAGE_FULL_RETAIN=0",
+            ],
+        },
+    },
+
+    target: {
+        linux_bionic: {
+            enabled: true,
+        },
+        bionic: {
+            system_shared_libs: [],
+            header_libs: [
+                "libc_headers",
+                "bionic_libc_platform_headers",
+                "libasync_safe_headers",
+            ],
+            cflags: [
+                "-DMI_PRIM_HAS_PROCESS_ATTACH=1",
+                "-DMI_NO_PTHREAD_ATFORK=1",
+                "-DMI_TLS_MODEL_PTHREADS=1",
+            ],
+        },
+    },
+}
+
+cc_library {
+    name: "libmimalloc",
+    defaults: ["libmimalloc_defaults"],
+    visibility: [
+        "//bionic:__subpackages__",
+        "//frameworks/libs/native_bridge_support:__subpackages__",
+        "//system/core/debuggerd:__subpackages__",
+    ],
+    shared: {
+        enabled: false,
+    },
+    target: {
+        host: {
+            shared: {
+                enabled: true,
+                cflags: [
+                    "-DMI_SHARED_LIB=1",
+                    "-DMI_SHARED_LIB_EXPORT=1",
+                ],
+            },
+        },
+    },
+    apex_available: [
+        "com.android.runtime",
+        "//apex_available:platform",
+    ],
+}
+
+cc_test {
+    name: "mimalloc-test-api",
+    host_supported: true,
+    gtest: false,
+    srcs: ["test/test-api.c"],
+    local_include_dirs: ["include", "test"],
+    static_libs: ["libmimalloc"],
+    cflags: [
+        "-Wno-unused-variable",
+        "-Wno-unused-function",
+        "-Wno-unused-parameter",
+        "-Wno-sign-compare",
+        "-Wno-missing-field-initializers",
+    ],
+}
+
+cc_test {
+    name: "mimalloc-test-stress",
+    host_supported: true,
+    gtest: false,
+    srcs: ["test/test-stress.c"],
+    local_include_dirs: ["include", "test"],
+    static_libs: ["libmimalloc"],
+    cflags: [
+        "-Wno-unused-variable",
+        "-Wno-unused-function",
+        "-Wno-unused-parameter",
+        "-Wno-sign-compare",
+        "-Wno-missing-field-initializers",
+    ],
+}

@@ -36,7 +36,14 @@ mi_decl_hidden mi_decl_thread mi_ptr_signed(mi_theap_t) __mi_theap_default = MI_
 mi_decl_hidden mi_decl_thread mi_ptr_signed(mi_theap_t) __mi_theap_cached = MI_THEAP_LOCAL_INIT;
 #endif
 
+#if defined(MI_NO_THREAD_POINTER) || defined(__CYGWIN__)
+/*
+ * Only define the fallback thread-local id helper when the platform lacks a
+ * direct thread pointer register; otherwise libc.so would gain an unused
+ * PT_TLS segment on Bionic.
+ */
 mi_decl_hidden mi_decl_thread void* __mi_thread_id_helper = NULL;
+#endif
 
 mi_thread_id_t _mi_thread_id(void) mi_attr_noexcept {
   const mi_thread_id_t tid = _mi_prim_thread_id();

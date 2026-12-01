@@ -34,6 +34,11 @@ terms of the MIT license. A copy of the license can be found in the file
 #include <unistd.h>    // sysconf, sleep
 #include <fcntl.h>     // open, close, read, access
 #include <stdlib.h>    // getenv, arc4random_buf
+#if defined(__BIONIC__)
+  #include <async_safe/log.h>
+  __attribute__((weak, visibility("hidden")))
+  int async_safe_write_log(int priority, const char* tag, const char* msg);
+#endif
 
 #if defined(__linux__)
   #include <features.h>
@@ -182,6 +187,14 @@ static inline int mi_prim_access(const char *fpath, int mode) {
 //---------------------------------------------
 
 static bool unix_detect_overcommit(void) {
+  #if defined(__BIONIC__)
+  /*
+   * Android processes run under SELinux/seccomp domains (such as isolated_app)
+   * that deny procfs/sysfs reads during libc startup. Android Linux kernels
+   * always run with overcommit enabled.
+   */
+  return true;
+  #else
   bool os_overcommit = true;
   #if defined(__linux__)
     int fd = mi_prim_open("/proc/sys/vm/overcommit_memory", O_RDONLY);
@@ -206,9 +219,14 @@ static bool unix_detect_overcommit(void) {
     // default: overcommit is true
   #endif
   return os_overcommit;
+  #endif
 }
 
 static bool unix_detect_thp(void) {
+  #if defined(__BIONIC__)
+  /* Avoid sysfs access under restricted Android SELinux domains. */
+  return false;
+  #else
   bool thp_enabled = false;
   #if defined(__linux__)
   int fd = mi_prim_open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY);
@@ -225,11 +243,14 @@ static bool unix_detect_thp(void) {
   }
   #endif
   return thp_enabled;
+  #endif
 }
 
 static size_t unix_detect_large_page_size(void) {
   size_t large_page_size = 2*MI_MiB;  // assume 512*4KiB by default
-  #if defined(__linux__)
+  #if defined(__BIONIC__)
+  return large_page_size;
+  #elif defined(__linux__)
   // get the transparent huge page size from the pmd size
   const int fd = mi_prim_open("/sys/kernel/mm/transparent_hugepage/hpage_pmd_size", O_RDONLY);
   if (fd >= 0) {
@@ -374,6 +395,21 @@ static bool unix_detect_memtag(mi_os_mem_config_t* config) {
   if ((getauxval(AT_HWCAP2) & HWCAP2_MTE) == 0) return false;
   const int ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
   if (ctrl < 0) return false;
+  #if defined(__BIONIC__)
+  /*
+   * Bionic configures PR_SET_TAGGED_ADDR_CTRL before initializing the native
+   * allocator. Never enable MTE when Bionic configured TBI or NONE, otherwise
+   * software TBI pointer tags collide with hardware MTE checks.
+   */
+  const unsigned long tcf = ((unsigned long)ctrl & PR_MTE_TCF_MASK);
+  if (tcf == 0) return false;
+  if (!unix_memtag_thread_enable((unsigned long)ctrl, tcf)) {
+    _mi_warning_message("unable to enable memory tagging (error %d)\n", errno);
+    return false;
+  }
+  config->memtag_mode = tcf;
+  return true;
+  #else
   unsigned long tcf;
   switch (mi_option_get(mi_option_mte)) {
     case MI_MEMTAG_MODE_SYNC:      tcf = PR_MTE_TCF_SYNC; break;
@@ -394,6 +430,7 @@ static bool unix_detect_memtag(mi_os_mem_config_t* config) {
                         "  (and system calls with tagged pointers may fail in those threads until they call mimalloc)\n", nthreads - 1);
   }
   return true;
+  #endif
   #endif
   return false;
 }
@@ -425,7 +462,7 @@ void _mi_prim_mem_init( mi_os_mem_config_t* config )
   #endif
 
   // disable transparent huge pages for this process?
-  #if (defined(__linux__) || defined(__ANDROID__)) && defined(PR_GET_THP_DISABLE)
+  #if defined(__linux__) && !defined(__BIONIC__) && defined(PR_GET_THP_DISABLE)
   if (!mi_option_is_enabled(mi_option_allow_thp)) // disable THP if requested through an option
   {
     config->has_transparent_huge_pages = false;
@@ -473,7 +510,13 @@ static void* unix_mmap_prim(void* addr, size_t size, int protect_flags, int flag
   static _Atomic(size_t) no_set_vma_name; // = 0
   if (p!=MAP_FAILED && p!=NULL && mi_atomic_load_relaxed(&no_set_vma_name)==0) {
     const int err = errno;
-    if (prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, p, size, "mimalloc") != 0) {
+    #if defined(__BIONIC__)
+    /* Android memory accounting (libmeminfo, libmemunreachable, tests) requires "libc_malloc". */
+    const char* const vma_name = "libc_malloc";
+    #else
+    const char* const vma_name = "mimalloc";
+    #endif
+    if (prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, p, size, vma_name) != 0) {
       // `EINVAL` means naming is not supported (Linux < 5.17, or without `CONFIG_ANON_VMA_NAME`)
       // as our arguments are always valid; in that case don't call again.
       if (errno == EINVAL) { mi_atomic_store_relaxed(&no_set_vma_name, (size_t)1); }
@@ -912,7 +955,7 @@ int _mi_prim_alloc_huge_os_pages(void* hint_addr, size_t size, int numa_node, bo
 // NUMA nodes
 //---------------------------------------------
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__BIONIC__)
 
 size_t _mi_prim_numa_node(void) {
   #if defined(MI_HAS_SYSCALL_H) && defined(SYS_getcpu)
@@ -1139,7 +1182,19 @@ void _mi_prim_process_info(mi_process_info_t* pinfo)
 //----------------------------------------------------------------
 
 void _mi_prim_out_stderr( const char* msg ) {
+  #if defined(__BIONIC__)
+  if (msg == NULL || msg[0] == '\0') return;
+  /* Route allocator diagnostics to logcat inside libc; fall back to stderr in standalone tests. */
+  if (async_safe_write_log != NULL) {
+    async_safe_write_log(ANDROID_LOG_WARN, "mimalloc", msg);
+  } else {
+    size_t len = 0;
+    while (msg[len] != '\0') { len++; }
+    (void)write(STDERR_FILENO, msg, len);
+  }
+  #else
   fputs(msg,stderr);
+  #endif
 }
 
 
@@ -1348,7 +1403,7 @@ void _mi_prim_thread_associate_default_theap(mi_ptr_signed(mi_theap_t) theap) {
 #endif
 
 void _mi_prim_thread_init(void) {
-  #if MI_UNIX_LINUX_MTE
+  #if MI_UNIX_LINUX_MTE && !defined(__BIONIC__)
   // ensure tag checking is enabled on threads that existed before mimalloc was initialized (and keep any mode that is already set)
   if (_mi_os_has_memtag()) {
     const int ctrl = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);

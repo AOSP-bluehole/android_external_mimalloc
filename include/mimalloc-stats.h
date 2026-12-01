@@ -27,14 +27,14 @@ terms of the MIT license. A copy of the license can be found in the file
 
 
 // count allocation over time
-typedef struct mi_stat_count_s {
+typedef struct mi_decl_align(8) mi_stat_count_s {
   int64_t total;                              // total allocated
   int64_t peak;                               // peak allocation
   int64_t current;                            // current allocation
 } mi_stat_count_t;
 
 // counters only increase
-typedef struct mi_stat_counter_s {
+typedef struct mi_decl_align(8) mi_stat_counter_s {
   int64_t total;                              // total count
 } mi_stat_counter_t;
 
